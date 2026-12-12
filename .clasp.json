@@ -1,0 +1,17 @@
+{
+  "scriptId": "1winfFWXBEXmqssY6YIoLldgbu8aW1hk9Q0zAgK3CAe0kMAv9P-xMQpO8",
+  "rootDir": "구글시트판",
+  "parentId": "1_PhH0rbobI1pqlFj2foCJ0dKAfdqVEp4qdRP61vZkGc",
+  "scriptExtensions": [
+    ".js",
+    ".gs"
+  ],
+  "htmlExtensions": [
+    ".html"
+  ],
+  "jsonExtensions": [
+    ".json"
+  ],
+  "filePushOrder": [],
+  "skipSubdirectories": false
+}
