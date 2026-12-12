@@ -101,3 +101,9 @@ input:focus, button:focus-visible { outline: 3px solid var(--brand-soft); outlin
 .livehead { font-size: 15px; margin: 16px 0 4px; }
 .card.live { min-height: 64px; font-size: 17px; line-height: 1.55; border-color: var(--brand); }
 .card.live p { margin: 0 0 6px; }
+
+.dayhead { font-size: 15px; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.item.timed { display: flex; gap: 14px; align-items: center; }
+.item.timed .time { flex: 0 0 64px; font-weight: 700; font-size: 17px; color: var(--brand); line-height: 1.2; }
+.item.timed .time small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); }
+.item.timed .info { flex: 1; min-width: 0; }

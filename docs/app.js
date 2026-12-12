@@ -154,19 +154,45 @@
       ${speechHelp()}
       ${!home.aiReady ? '<div class="note">AI 정리 키가 아직 없어요. 지금은 자막만 저장돼요.' + (home.account.master ? ' (Apps Script 스크립트 속성에 GEMINI_API_KEY를 넣어 주세요)' : '') + '</div>' : ''}
       <button class="mic" id="mic" ${canRecord ? '' : 'disabled style="opacity:.5"'}>${MIC}<span>회의 녹음 시작</span></button>
-      <p class="center muted small">누르면 바로 듣기 시작하고, 30초마다 목차·요점으로 정리해요.</p>
+      <p class="center muted small">누르면 바로 듣기 시작하고, 20초쯤마다 목차·요점으로 정리해요.</p>
       ${live.length ? '<h2>지금 녹음 중</h2>' + live.map(itemHtml).join('') : ''}
       <h2>지난 회의</h2>
-      ${home.meetings.filter(m => m.status !== 'rec').map(itemHtml).join('') || '<p class="muted">아직 회의가 없어요.</p>'}`;
+      ${groupedHtml(home.meetings.filter(m => m.status !== 'rec')) || '<p class="muted">아직 회의가 없어요.</p>'}`;
     app.querySelector('#menu').onclick = showMenu;
     if (canRecord) app.querySelector('#mic').onclick = () => startRecording();
     app.querySelectorAll('.item').forEach(b => b.onclick = () => openMeeting(Number(b.dataset.id)));
   }
 
+  // 날짜(요일)별로 묶고, 그 안에서는 시간 순서로 보여 줘요.
+  const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+  function dayLabel(day) {
+    const [y, mo, d] = String(day).split('-').map(Number);
+    if (!y || !mo || !d) return day || '날짜 없음';
+    const date = new Date(y, mo - 1, d);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - date) / 86400000);
+    const base = `${mo}월 ${d}일 (${WEEK[date.getDay()]})`;
+    const year = y !== today.getFullYear() ? y + '년 ' : '';
+    return year + base + (diff === 0 ? ' · 오늘' : diff === 1 ? ' · 어제' : '');
+  }
+
+  function groupedHtml(list) {
+    const groups = [];
+    list.forEach(m => {
+      const last = groups[groups.length - 1];
+      if (last && last.day === m.day) last.items.push(m); else groups.push({ day: m.day, items: [m] });
+    });
+    return groups.map(g => {
+      const items = g.items.slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
+      return `<h3 class="dayhead">${esc(dayLabel(g.day))} <span class="muted small">${items.length}건</span></h3>${items.map(itemHtml).join('')}`;
+    }).join('');
+  }
+
   function itemHtml(m) {
-    const time = m.start + (m.end ? '~' + m.end : '');
-    return `<button class="item" data-id="${m.id}"><div class="t">${esc(m.title)}${m.status === 'rec' ? '<span class="badge rec">녹음 중</span>' : ''}</div>
-      <div class="m">${esc(m.day)} ${esc(time)} · ${esc(m.author)}</div></button>`;
+    return `<button class="item timed" data-id="${m.id}">
+      <div class="time">${esc(m.start)}${m.end ? `<small>~${esc(m.end)}</small>` : ''}</div>
+      <div class="info"><div class="t">${esc(m.title)}${m.status === 'rec' ? '<span class="badge rec">녹음 중</span>' : ''}</div>
+      <div class="m">${esc(m.author)}</div></div></button>`;
   }
 
   /* ---------- 정리본 그리기 ---------- */
