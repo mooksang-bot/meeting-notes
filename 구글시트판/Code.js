@@ -8,7 +8,7 @@
 
 const SESSION_SECONDS = 6 * 3600;
 const HASH_ROUNDS = 800;
-const SUMMARY_GAP_MS = 25000;
+const SUMMARY_GAP_MS = 20000;
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const TABLES = {
   accounts: ['id', 'name', 'role', 'password'],

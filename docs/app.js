@@ -5,7 +5,8 @@
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const ua = navigator.userAgent || '';
   const inKakao = /KAKAOTALK/i.test(ua);
-  const PUSH_MS = 10000;
+  const PUSH_MS = 6000;
+  const FINALIZE_MS = 6000; // 아이폰·아이패드는 말이 '확정'되지 않고 계속 쌓여서, 이 시간마다 끊어 확정해요.
 
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
@@ -171,7 +172,7 @@
   /* ---------- 정리본 그리기 ---------- */
   function outlineHtml(outline, live) {
     if (!outline || (!outline.sections.length && !outline.decisions.length && !outline.todos.length)) {
-      return `<div class="card muted">${live ? '말씀을 시작하면 30초쯤 뒤에 목차와 요점이 나타나요.' : '정리된 내용이 없어요.'}</div>`;
+      return `<div class="card muted">${live ? '말씀을 시작하면 20~30초 뒤에 목차와 요점이 나타나요.' : '정리된 내용이 없어요.'}</div>`;
     }
     const s = outline.sections;
     return `
@@ -179,6 +180,12 @@
       ${s.map((x, i) => `<div class="card section" id="sec${i}"><h3>${i + 1}. ${esc(x.heading)}</h3><ul>${x.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>`).join('')}
       ${outline.decisions.length ? `<div class="card box"><h3>✅ 결정된 것</h3><ul>${outline.decisions.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}
       ${outline.todos.length ? `<div class="card box"><h3>📌 할 일</h3><ul>${outline.todos.map(t => `<li>${esc(t.task)}${t.who ? `<span class="who-tag">${esc(t.who)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
+  }
+
+  function liveHtml(lines, interim) {
+    const recent = lines.slice(-3);
+    if (!recent.length && !interim) return '<div class="card live" id="live"><span class="muted">🎙️ 말씀을 기다리는 중…</span></div>';
+    return `<div class="card live" id="live">${recent.map(l => `<p>${esc(l.text)}</p>`).join('')}${interim ? `<p class="interim">${esc(interim)}</p>` : ''}</div>`;
   }
 
   function linesHtml(lines, interim) {
@@ -228,7 +235,9 @@
       ${view.aiNote ? `<div class="note">${esc(view.aiNote)}</div>` : ''}
       <div class="tabs"><button data-tab="outline" class="${view.tab === 'outline' ? 'on' : ''}">목차·요점</button>
         <button data-tab="lines" class="${view.tab === 'lines' ? 'on' : ''}">받아 적은 말</button></div>
-      <div id="body">${view.tab === 'outline' ? outlineHtml(view.outline, view.status === 'rec') : linesHtml(view.lines, mine ? rec.interim : '')}</div>
+      <div id="body">${view.tab === 'outline'
+        ? (view.status === 'rec' ? '<h3 class="livehead">실시간 자막</h3>' + liveHtml(view.lines, mine ? rec.interim : '') + '<h3 class="livehead">목차·요점 <span class="muted small">(약 20초마다 자동 정리)</span></h3>' : '') + outlineHtml(view.outline, view.status === 'rec')
+        : linesHtml(view.lines, mine ? rec.interim : '')}</div>
       ${!mine ? `<div class="grid2" style="margin-top:14px">
         <button class="btn" id="copy">📋 복사</button>
         ${canEdit ? '<button class="btn" id="rename">✏️ 제목 바꾸기</button>' : '<span></span>'}
@@ -339,7 +348,7 @@
       }
     }
     rec.timer = setInterval(() => flush(false), PUSH_MS);
-    rec.tick = setInterval(() => { const c = document.getElementById('clock'); if (c) c.textContent = clock(); }, 1000);
+    rec.tick = setInterval(() => { finalizeIfStuck(); const c = document.getElementById('clock'); if (c) c.textContent = clock(); }, 1000);
   }
 
   function bindRecognizer(recognizer) {
@@ -351,9 +360,11 @@
         const text = result[0].transcript.trim();
         if (result.isFinal) { if (text) addLine(text); } else interim += text + ' ';
       }
-      rec.interim = interim.trim();
+      const next = interim.trim();
+      if (next && !rec.interim) rec.interimSince = Date.now();
+      rec.interim = next;
       rec.restarts = 0;
-      if (view && view.tab === 'lines') drawMeeting();
+      refreshCaption();
     };
     recognizer.onerror = event => {
       if (!rec) return;
@@ -366,6 +377,8 @@
     };
     recognizer.onend = () => {
       if (!rec || rec.stopping || rec.blocked) return;
+      // 확정되지 못하고 남은 말은 그대로 기록해요.
+      if (rec.interim) { addLine(rec.interim); rec.interim = ''; refreshCaption(); }
       // 잠깐 조용하면 브라우저가 듣기를 멈추므로 다시 켭니다.
       rec.restarts += 1;
       const wait = rec.restarts > 5 ? 2000 : 250;
@@ -376,11 +389,30 @@
     };
   }
 
+  // 화면 전체를 다시 그리지 않고 자막 부분만 바꿔서 끊김 없이 보이게 해요.
+  function refreshCaption() {
+    if (!view || !rec || rec.id !== view.id) return;
+    const live = document.getElementById('live');
+    if (live) live.outerHTML = liveHtml(view.lines, rec.interim);
+    else if (view.tab === 'lines') {
+      const body = document.getElementById('body');
+      if (body) { body.innerHTML = linesHtml(view.lines, rec.interim); }
+    }
+  }
+
+  // 오래 확정되지 않은 말을 강제로 확정시켜요(듣기를 잠깐 끊었다가 바로 다시 켬).
+  function finalizeIfStuck() {
+    if (!rec || rec.stopping || rec.paused || !rec.interim) return;
+    if (Date.now() - (rec.interimSince || Date.now()) < FINALIZE_MS) return;
+    try { rec.recognizer.stop(); } catch (e) { /* 무시 */ }
+  }
+
   function addLine(text) {
     rec.seq += 1;
     const line = { seq: rec.seq, at: hhmm(), text };
     rec.pending.push(line);
     view.lines.push(line);
+    rec.interimSince = Date.now();
     if (rec.id) store.set(pendingKey(rec.id), JSON.stringify(rec.pending));
   }
 
