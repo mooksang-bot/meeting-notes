@@ -74,19 +74,33 @@
           <label for="pw">비밀번호</label>
           <input id="pw" type="password" autocomplete="current-password" required>
           <button class="btn primary" style="width:100%;margin-top:12px">입장</button>
+          <p id="loginMsg" class="note" hidden></p>
         </form>`;
-      app.querySelectorAll('.pick').forEach(b => b.onclick = () => { picked = b.dataset.id; draw(); app.querySelector('#pw').focus(); });
+      app.querySelectorAll('.pick').forEach(b => b.onclick = () => {
+        const typed = app.querySelector('#pw') ? app.querySelector('#pw').value : '';
+        picked = b.dataset.id; draw();
+        app.querySelector('#pw').value = typed;
+        app.querySelector('#pw').focus();
+      });
       const form = app.querySelector('#login');
       form.onsubmit = async event => {
         event.preventDefault();
         const password = form.querySelector('#pw').value;
         const button = form.querySelector('button');
+        const msg = form.querySelector('#loginMsg');
         button.disabled = true;
+        button.textContent = '들어가는 중… (몇 초 걸려요)';
+        msg.hidden = true;
         try {
           token = (await call('login', { id: picked, password })).token;
           store.set('mtoken', token);
           await showHome(password);
-        } catch (e) { toast(e.message); button.disabled = false; }
+        } catch (e) {
+          msg.textContent = e.message;
+          msg.hidden = false;
+          button.disabled = false;
+          button.textContent = '입장';
+        }
       };
     };
     draw();
