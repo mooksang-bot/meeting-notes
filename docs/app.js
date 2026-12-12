@@ -341,7 +341,7 @@
       began: Date.now(), cIdx: -1, cLen: 0, lastIdx: -1, lastText: '', listening: false, lastEnd: Date.now(), stopping: false, sending: false, paused: false, restarts: 0, wake: null };
     // 사용자 손가락 동작 안에서 바로 듣기 시작 (아이폰은 이렇게 해야 마이크가 켜져요)
     bindRecognizer(recognizer);
-    try { recognizer.start(); } catch (e) { /* 이미 시작됨 */ }
+    try { recognizer.start(); rec.listening = true; } catch (e) { /* 감시가 다시 켜요 */ }
     keepAwake();
     if (existing) {
       const saved = store.get(pendingKey(rec.id));
@@ -410,6 +410,7 @@
       if (next && !rec.interim) rec.interimSince = Date.now();
       rec.interim = next;
       rec.restarts = 0;
+      rec.listening = true;
       refreshCaption();
     };
     recognizer.onerror = event => {
@@ -444,13 +445,17 @@
     if (!rec || rec.stopping || rec.blocked || rec.listening) return;
     try {
       rec.recognizer.start();
+      rec.listening = true;
       return;
-    } catch (e) { /* 아래에서 새로 만들어요 */ }
+    } catch (e) {
+      // 이미 듣고 있는 중이면 그대로 둬요(끊지 않음).
+      if (e && e.name === 'InvalidStateError') { rec.listening = true; return; }
+    }
     try { rec.recognizer.abort(); } catch (e) { /* 무시 */ }
     const fresh = makeRecognizer();
     rec.recognizer = fresh;
     bindRecognizer(fresh);
-    try { fresh.start(); } catch (e) {
+    try { fresh.start(); rec.listening = true; } catch (e) {
       if (!rec.paused) { rec.paused = true; drawMeeting(); }
     }
   }
@@ -485,6 +490,10 @@
   }
 
   function addLine(text) {
+    // 아이패드가 같은 문장을 두 번 보내는 경우 한 번만 적어요.
+    const prev = view.lines[view.lines.length - 1];
+    if (prev && prev.text === text && Date.now() - (rec.lastAdd || 0) < 10000) return;
+    rec.lastAdd = Date.now();
     rec.seq += 1;
     const line = { seq: rec.seq, at: hhmm(), text };
     rec.pending.push(line);
