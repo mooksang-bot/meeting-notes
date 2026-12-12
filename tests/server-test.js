@@ -24,7 +24,7 @@ const ctx = {
     newBlob: s => ({ getBytes: () => toSigned(Buffer.from(s)) }),
     formatDate: (d, tz, f) => f.replace('yyyy', '2026').replace('MM', '12').replace('dd', '12').replace('M월', '12월').replace('d일', '12일').replace('HH', '14').replace('mm', '05') },
   CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: k => cache.delete(k) }) },
-  PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v), getProperties: () => Object.fromEntries(props) }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
   UrlFetchApp: { fetch: (url, opt) => { const body = JSON.parse(opt.payload); gemini.calls.push({ url, opt, body });

@@ -99,9 +99,14 @@ function saveSetting(key, value) {
 }
 
 /* ---------- 처음 한 번: 편집기에서 initialize 실행 ---------- */
+// 준비 여부는 스크립트 속성이 아니라 시트로 판단한다(속성 화면에서 실수로 지워져도 앱이 멈추지 않게).
+function isReady() {
+  const tab = SpreadsheetApp.getActive().getSheetByName('accounts');
+  return !!tab && tab.getLastRow() >= 2;
+}
+
 function initialize() {
-  const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('ready') === '1') {
+  if (isReady()) {
     console.log('이미 준비되었습니다. 관리자 임시 비밀번호가 필요하면 resetAdminPassword 를 실행하세요.');
     return;
   }
@@ -112,7 +117,6 @@ function initialize() {
   if (!readRows('accounts').some(row => row.id === 'admin')) {
     insert('accounts', { id: 'admin', name: '관리자', role: 'master', password: '' });
   }
-  props.setProperty('ready', '1');
   resetAdminPassword();
 }
 
@@ -185,7 +189,7 @@ function passwordValue(data, required) {
 /* ---------- 단일 진입점 ---------- */
 function api(path, body, token) {
   try {
-    if (PropertiesService.getScriptProperties().getProperty('ready') !== '1') {
+    if (!isReady()) {
       throw new Problem(503, '앱 준비 중입니다. 관리자가 편집기에서 initialize를 실행해야 합니다.');
     }
     body = body && typeof body === 'object' ? body : {};
@@ -206,6 +210,12 @@ function route(path, body, token) {
   }
   const account = currentAccount(token);
   if (path === 'home') return home(account);
+  if (path === 'diag') {
+    if (!isMaster(account)) throw new Problem(403, '관리자만 볼 수 있습니다.');
+    // 값은 절대 돌려주지 않고 이름과 길이만 알려 준다.
+    const props = PropertiesService.getScriptProperties().getProperties();
+    return { keys: Object.keys(props).map(k => ({ name: JSON.stringify(k), length: String(props[k]).length })) };
+  }
   if (path === 'meeting') return meetingView(body);
   if (path === 'push') return push(account, body);
   if (path === 'finish') return finish(account, body);
@@ -325,7 +335,10 @@ function finish(account, body) {
 
 /* ---------- Gemini 정리 ---------- */
 function aiKey() {
-  return PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '';
+  // 이름의 대소문자·띄어쓰기가 조금 달라도 찾는다.
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const name = Object.keys(props).find(k => k.replace(/[\s_-]/g, '').toUpperCase() === 'GEMINIAPIKEY');
+  return name ? String(props[name]).replace(/\s/g, '') : '';
 }
 
 const AI_RULES = [
