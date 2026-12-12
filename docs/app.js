@@ -252,7 +252,7 @@
     const canEdit = home && (view.author === home.account.name || home.account.master);
     const scrollY = window.scrollY;
     const statusLine = mine
-      ? `<span class="dot"></span>${rec.paused ? '잠시 멈춤' : '듣는 중'} · <span id="clock">${clock()}</span>${rec.sending ? ' · 저장 중' : ''}`
+      ? `<span class="dot"></span>${rec.paused ? '멈춤 <button class="btn small primary" id="relisten">다시 듣기</button>' : '듣는 중'} · <span id="clock">${clock()}</span>${rec.sending ? ' · 저장 중' : ''}`
       : view.status === 'rec' ? '<span class="dot"></span>다른 분이 녹음 중 · 자동으로 새로 고쳐요' : '';
     app.innerHTML = `
       <div class="top"><button class="icon" id="back" aria-label="뒤로">←</button>
@@ -282,6 +282,7 @@
     on('resume', () => startRecording(view));
     on('stop', stopRecording);
     on('now', () => flush(true));
+    on('relisten', () => { if (!rec) return; rec.blocked = false; rec.denied = 0; rec.listening = false; restartListening(); });
   }
 
   function clock() {
@@ -335,12 +336,9 @@
   async function startRecording(existing) {
     if (rec) return;
     stopPolling();
-    const recognizer = new SpeechRecognition();
-    recognizer.lang = 'ko-KR';
-    recognizer.continuous = true;
-    recognizer.interimResults = true;
+    const recognizer = makeRecognizer();
     rec = { id: existing ? existing.id : 0, recognizer, seq: existing ? existing.lastSeq || 0 : 0, pending: [], interim: '',
-      began: Date.now(), stopping: false, sending: false, paused: false, restarts: 0, wake: null };
+      began: Date.now(), cIdx: -1, cLen: 0, lastIdx: -1, lastText: '', listening: false, lastEnd: Date.now(), stopping: false, sending: false, paused: false, restarts: 0, wake: null };
     // 사용자 손가락 동작 안에서 바로 듣기 시작 (아이폰은 이렇게 해야 마이크가 켜져요)
     bindRecognizer(recognizer);
     try { recognizer.start(); } catch (e) { /* 이미 시작됨 */ }
@@ -374,45 +372,93 @@
       }
     }
     rec.timer = setInterval(() => flush(false), PUSH_MS);
-    rec.tick = setInterval(() => { finalizeIfStuck(); const c = document.getElementById('clock'); if (c) c.textContent = clock(); }, 1000);
+    rec.tick = setInterval(() => { finalizeIfStuck(); watchdog(); const c = document.getElementById('clock'); if (c) c.textContent = clock(); }, 1000);
+  }
+
+  function makeRecognizer() {
+    const r = new SpeechRecognition();
+    r.lang = 'ko-KR';
+    r.continuous = true;
+    r.interimResults = true;
+    return r;
   }
 
   function bindRecognizer(recognizer) {
+    recognizer.onstart = () => {
+      if (!rec || rec.recognizer !== recognizer) return;
+      rec.listening = true;
+      if (rec.paused) { rec.paused = false; drawMeeting(); }
+    };
     recognizer.onresult = event => {
-      if (!rec) return;
-      let interim = '';
+      if (!rec || rec.recognizer !== recognizer) return;
+      const parts = [];
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
-        const text = result[0].transcript.trim();
-        if (result.isFinal) { if (text) addLine(text); } else interim += text + ' ';
+        const raw = result[0].transcript;
+        // 이미 앞에서 기록해 둔 부분은 빼고 새로 나온 말만 써요.
+        const fresh = (i === rec.cIdx ? raw.slice(rec.cLen) : raw).trim();
+        if (result.isFinal) {
+          if (fresh) addLine(fresh);
+          if (i === rec.cIdx) { rec.cIdx = -1; rec.cLen = 0; }
+        } else {
+          if (fresh) parts.push(fresh);
+          rec.lastIdx = i;
+          rec.lastText = raw;
+        }
       }
-      const next = interim.trim();
+      const next = parts.join(' ');
       if (next && !rec.interim) rec.interimSince = Date.now();
       rec.interim = next;
       rec.restarts = 0;
       refreshCaption();
     };
     recognizer.onerror = event => {
-      if (!rec) return;
+      if (!rec || rec.recognizer !== recognizer) return;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        toast('마이크 사용을 허용해 주세요. (설정 > 브라우저 > 마이크)');
-        rec.paused = true;
-        rec.blocked = true;
-        drawMeeting();
+        // 처음 한 번은 다시 시도하고, 계속 막히면 안내해요.
+        rec.denied = (rec.denied || 0) + 1;
+        if (rec.denied >= 3) {
+          toast('마이크 사용을 허용해 주세요. (설정 > 브라우저 > 마이크)');
+          rec.paused = true;
+          rec.blocked = true;
+          drawMeeting();
+        }
       }
     };
     recognizer.onend = () => {
-      if (!rec || rec.stopping || rec.blocked) return;
+      if (!rec || rec.recognizer !== recognizer) return;
+      rec.listening = false;
+      rec.lastEnd = Date.now();
       // 확정되지 못하고 남은 말은 그대로 기록해요.
       if (rec.interim) { addLine(rec.interim); rec.interim = ''; refreshCaption(); }
-      // 잠깐 조용하면 브라우저가 듣기를 멈추므로 다시 켭니다.
+      rec.cIdx = -1; rec.cLen = 0; rec.lastIdx = -1; rec.lastText = '';
+      if (rec.stopping || rec.blocked) return;
+      // 잠깐 조용하거나 브라우저가 멈추면 바로 다시 켜요.
       rec.restarts += 1;
-      const wait = rec.restarts > 5 ? 2000 : 250;
-      setTimeout(() => {
-        if (!rec || rec.stopping) return;
-        try { rec.recognizer.start(); rec.paused = false; } catch (e) { rec.paused = true; drawMeeting(); }
-      }, wait);
+      setTimeout(restartListening, rec.restarts > 8 ? 1000 : 150);
     };
+  }
+
+  // 듣기를 다시 켜요. 안 되면 새 듣기 장치를 만들어서 켜요.
+  function restartListening() {
+    if (!rec || rec.stopping || rec.blocked || rec.listening) return;
+    try {
+      rec.recognizer.start();
+      return;
+    } catch (e) { /* 아래에서 새로 만들어요 */ }
+    try { rec.recognizer.abort(); } catch (e) { /* 무시 */ }
+    const fresh = makeRecognizer();
+    rec.recognizer = fresh;
+    bindRecognizer(fresh);
+    try { fresh.start(); } catch (e) {
+      if (!rec.paused) { rec.paused = true; drawMeeting(); }
+    }
+  }
+
+  // 1초마다 살펴서, 듣기가 꺼져 있으면 다시 켜요(끊김 방지 감시).
+  function watchdog() {
+    if (!rec || rec.stopping || rec.blocked) return;
+    if (!rec.listening && Date.now() - rec.lastEnd > 2500) { rec.lastEnd = Date.now(); restartListening(); }
   }
 
   // 화면 전체를 다시 그리지 않고 자막 부분만 바꿔서 끊김 없이 보이게 해요.
@@ -427,10 +473,15 @@
   }
 
   // 오래 확정되지 않은 말을 강제로 확정시켜요(듣기를 잠깐 끊었다가 바로 다시 켬).
+  // 듣기를 끊지 않고, 지금까지 들린 말을 먼저 기록해 둬요(뒤에 이어지는 말만 따로 붙여요).
   function finalizeIfStuck() {
-    if (!rec || rec.stopping || rec.paused || !rec.interim) return;
+    if (!rec || rec.stopping || !rec.interim || rec.lastIdx < 0) return;
     if (Date.now() - (rec.interimSince || Date.now()) < FINALIZE_MS) return;
-    try { rec.recognizer.stop(); } catch (e) { /* 무시 */ }
+    addLine(rec.interim);
+    rec.cIdx = rec.lastIdx;
+    rec.cLen = rec.lastText.length;
+    rec.interim = '';
+    refreshCaption();
   }
 
   function addLine(text) {
@@ -466,7 +517,11 @@
   async function keepAwake() {
     try { if (navigator.wakeLock && rec) rec.wake = await navigator.wakeLock.request('screen'); } catch (e) { /* 지원 안 함 */ }
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rec && !rec.wake) keepAwake(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !rec) return;
+    if (!rec.wake) keepAwake();
+    restartListening();
+  });
 
   function abortRecording() {
     if (!rec) return;
